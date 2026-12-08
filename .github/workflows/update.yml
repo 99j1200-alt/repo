@@ -26,6 +26,20 @@ jobs:
             base64 -d "$f" > "${f%.b64}"
           done
 
+      - name: تحويل التطبيقات (IPA) إلى deb
+        run: |
+          shopt -s nullglob
+          mkdir -p ipas
+          for z in ipas/*.zip incoming/*.zip; do unzip -o -j "$z" '*.ipa' -d ipas/ || true; done
+          ipas=(ipas/*.ipa)
+          if [ ${#ipas[@]} -gt 0 ]; then
+            curl -fsSL -o ldid https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64
+            chmod +x ldid
+            for f in "${ipas[@]}"; do
+              ICON_DIR=info python3 scripts/ipa2deb.py "$f" debs roothide ./ldid
+            done
+          fi
+
       - name: تحديد رابط السورس
         id: url
         run: |
