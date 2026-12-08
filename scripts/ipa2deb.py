@@ -76,13 +76,63 @@ for s in ("postinst", "postrm"):
     (deb / s).write_text(script)
     os.chmod(deb / s, 0o755)
 
+def uncrush_png(data: bytes) -> bytes:
+    """Xcode يضغط أيقونات PNG بصيغة CgBI لا تفتحها المتصفحات؛ نحوّلها إلى PNG عادي."""
+    import struct, zlib
+    if data[:8] != b"\x89PNG\r\n\x1a\n" or b"CgBI" not in data[:40]:
+        return data
+    pos, chunks, idat = 8, [], b""
+    while pos < len(data):
+        ln = struct.unpack(">I", data[pos:pos + 4])[0]
+        typ = data[pos + 4:pos + 8]
+        body = data[pos + 8:pos + 8 + ln]
+        pos += 12 + ln
+        if typ == b"IHDR":
+            w, h = struct.unpack(">II", body[:8])
+        if typ == b"IDAT":
+            idat += body
+        elif typ not in (b"CgBI", b"IEND"):
+            chunks.append((typ, body))
+    raw = zlib.decompressobj(-15).decompress(idat)
+    bpp, stride = 4, w * 4
+    out, prev, i = bytearray(), bytearray(stride), 0
+    for _ in range(h):
+        f = raw[i]; line = bytearray(raw[i + 1:i + 1 + stride]); i += 1 + stride
+        for x in range(stride):
+            a = line[x - bpp] if x >= bpp else 0
+            b = prev[x]
+            c = prev[x - bpp] if x >= bpp else 0
+            if f == 1: line[x] = (line[x] + a) & 255
+            elif f == 2: line[x] = (line[x] + b) & 255
+            elif f == 3: line[x] = (line[x] + ((a + b) >> 1)) & 255
+            elif f == 4:
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        prev = line
+        px = bytearray(line)
+        for x in range(0, stride, 4):
+            bb, gg, rr, aa = px[x:x + 4]
+            if 0 < aa < 255:
+                rr, gg, bb = min(255, rr * 255 // aa), min(255, gg * 255 // aa), min(255, bb * 255 // aa)
+            px[x:x + 4] = bytes((rr, gg, bb, aa))
+        out += b"\x00" + px
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    res = b"\x89PNG\r\n\x1a\n"
+    for typ, body in chunks:
+        res += chunk(typ, body)
+        if typ == b"IHDR":
+            res += chunk(b"IDAT", zlib.compress(bytes(out), 9))
+    return res + chunk(b"IEND", b"")
+
+
 icon_dir = os.environ.get("ICON_DIR")
 if icon_dir:
     icons = sorted(app.glob("AppIcon*.png"), key=lambda x: x.stat().st_size, reverse=True)
     target = Path(icon_dir) / f"{bid}.png"
     if icons and not target.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(icons[0], target)
+        target.write_bytes(uncrush_png(icons[0].read_bytes()))
 
 out_dir.mkdir(parents=True, exist_ok=True)
 out = out_dir / f"{exe}_{version}_{scheme}.deb"
