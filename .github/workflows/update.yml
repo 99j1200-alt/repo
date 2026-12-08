@@ -20,6 +20,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: فك الملفات المرفوعة كنص (b64)
+        run: |
+          find . -name '*.b64' -not -path './.git/*' | while read -r f; do
+            base64 -d "$f" > "${f%.b64}"
+          done
+
       - name: تحديد رابط السورس
         id: url
         run: |
